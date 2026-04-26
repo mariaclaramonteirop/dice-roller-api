@@ -1,10 +1,11 @@
-# RPG Dice Roller (Vue + Slim + PHP + MySQL 8 + Docker)
+# RPG Dice Roller (Vue + Slim + PHP + MySQL 8 + Docker + Phinx)
 Aplicação web para configurar e executar rolagens de dados estilo RPG (ex.: `2d6 + 1d20`), com múltiplas execuções e visualização de resultados individuais e totais.
 
 **Stack definida**
 - **Front-end:** Vue 3 + Vite
 - **Back-end:** **PHP** + Slim (API REST)
-- **Banco:** MySQL 8 (persistência opcional no MVP)
+- **Banco:** MySQL 8
+- **Migrations/seed:** **Phinx**
 - **Infra de desenvolvimento:** Docker / Docker Compose
 
 ---
@@ -13,6 +14,7 @@ Aplicação web para configurar e executar rolagens de dados estilo RPG (ex.: `2
 Entregar um sistema **organizado, testável e escalável**, com:
 - domínio (motor de rolagem) isolado do framework e da infra
 - API com contrato consistente e erros padronizados
+- banco versionado via migrations (Phinx)
 - UI simples e funcional para configurar e executar rolagens
 
 ---
@@ -27,6 +29,7 @@ Entregar um sistema **organizado, testável e escalável**, com:
   - totais sempre
   - detalhes por dado quando habilitado
 - Validação e limites anti-abuso no back-end
+- (Se persistência entrar no MVP) salvar histórico com migrations via Phinx
 - Testes unitários do núcleo de rolagem (determinísticos via RNG injetável)
 
 ---
@@ -102,10 +105,9 @@ Mesmo usando Slim, o projeto deve manter separação por camadas:
   - (opcional) chama persistência
 - **Model (Domínio)**
   - DiceSpec, RollConfig, RollResult, etc.
-  - regras/invariantes (ou em Validator dedicado)
   - não depende de Slim, HTTP ou MySQL
 - **DAO (Persistência)**
-  - MySQL (quando histórico existir)
+  - MySQL
   - sem regra de negócio
 - **Infrastructure**
   - config, DB connection, logger, middlewares
@@ -116,11 +118,49 @@ Mesmo usando Slim, o projeto deve manter separação por camadas:
 
 ## PHP (back-end)
 - A API será implementada em **PHP** usando **Slim Framework**
-- Versão de PHP: **a definir** (recomendação: **PHP 8.3** por ser estável e moderna; PHP 8.2 também é aceitável)
-- Dependências gerenciadas via **Composer**
-- Testes (sugestão): PHPUnit (ou Pest) + testes de integração HTTP
+- Versão de PHP: **a definir** (recomendação: **PHP 8.3**; PHP 8.2 também serve)
+- Dependências via **Composer**
+- Migrations/seed via **Phinx**
 
 > A versão final do PHP deve ser refletida no `Dockerfile` e no `composer.json` (platform).
+
+---
+
+## Banco (MySQL 8) + Phinx (migrations)
+Usaremos **Phinx** para versionar o esquema do banco.
+
+### Conceitos
+- **Migrations**: evoluções incrementais do schema (criação/alteração de tabelas, índices etc.)
+- **Seeds** (opcional): carga de dados de exemplo para dev/test
+
+### Estrutura esperada (planejada)
+- `backend/db/migrations/`
+- `backend/db/seeds/`
+- `backend/phinx.php` (config por ambiente)
+
+### Comandos Phinx (dentro do container da API)
+> Os comandos exatos dependem do nome do serviço no `docker-compose.yml` (ex.: `api`).
+Exemplo:
+
+**Criar migration**
+```bash
+docker compose exec api php vendor/bin/phinx create CreateRollHistoryTable
+```
+
+**Rodar migrations**
+```bash
+docker compose exec api php vendor/bin/phinx migrate
+```
+
+**Rollback**
+```bash
+docker compose exec api php vendor/bin/phinx rollback
+```
+
+**Rodar seeds (se aplicável)**
+```bash
+docker compose exec api php vendor/bin/phinx seed:run
+```
 
 ---
 
@@ -140,32 +180,28 @@ Validações mínimas:
 ---
 
 ## Repositório (estrutura sugerida)
-A estrutura real pode mudar, mas a ideia é manter o domínio isolado.
-
 - `backend/`
-  - `public/` (entrada do Slim)
-  - `src/`
-    - `Controller/`
-    - `Service/`
-    - `Model/`
-    - `DAO/`
-    - `Infrastructure/`
+  - `public/` (entrada Slim)
+  - `src/` (Controller/Service/Model/DAO/Infrastructure)
   - `tests/`
-- `frontend/`
-  - Vue 3 + Vite
-- `docker/` (opcional: configs de Docker, nginx, etc.)
+  - `db/`
+    - `migrations/` (Phinx)
+    - `seeds/` (Phinx, opcional)
+  - `phinx.php` (config do Phinx)
+- `frontend/` (Vue 3 + Vite)
+- `docker/` (opcional)
 
 ---
 
 ## Requisitos (dev)
-- Docker e Docker Compose (ou Docker Desktop)
+- Docker e Docker Compose
 - Node.js (para o front, versão a definir)
 - (Opcional) Make
 
 ---
 
 ## Rodando localmente (Docker)
-> Os comandos abaixo assumem que haverá um `docker-compose.yml` na raiz. (Se ainda não existe, é o próximo passo do setup.)
+> Os comandos abaixo assumem que haverá um `docker-compose.yml` na raiz.
 
 ### Subir serviços
 ```bash
@@ -183,26 +219,16 @@ docker compose down -v
 ```
 
 ### Serviços esperados (planejado)
-- `api` (**PHP** + Slim)
+- `api` (PHP + Slim + Composer deps + Phinx)
 - `db` (MySQL 8)
 - `frontend` (Vue 3 + Vite)
-
----
-
-## Banco (MySQL 8)
-Persistência é **opcional no MVP**.
-
-Quando entrar:
-- salvar request/response (ex.: tabela `roll_history`) para histórico/auditoria
-- endpoints futuros (V1+):
-  - `GET /rolls`
-  - `GET /rolls/{id}`
 
 ---
 
 ## Qualidade e testes
 - Unit tests do core (determinístico via RNG fake)
 - Integração do endpoint `/roll`
+- (Se DB estiver no escopo) testes de integração com MySQL + migrations em ambiente de teste
 - CI: rodar testes e checks em todo PR
 
 ---
@@ -213,8 +239,8 @@ Quando entrar:
   - core + validação + limites
   - UI (Vue) de configuração e resultado
 - **V1+**
-  - persistência/histórico (MySQL)
-  - melhorias de UX
+  - persistência/histórico com MySQL + Phinx
+  - endpoints de histórico
 - **V2**
   - parser de expressão (`2d6 + 1d20`)
   - autenticação (se necessário)
@@ -222,12 +248,12 @@ Quando entrar:
 ---
 
 ## Convenções de contribuição
-- Branch curta por feature (ex.: `feat/roll-engine`, `feat/roll-endpoint`, `feat/vue-ui`)
+- Branch curta por feature (ex.: `feat/roll-engine`, `feat/roll-endpoint`, `feat/vue-ui`, `chore/migrations`)
 - PR pequeno, revisado por 1 pessoa
 - Checklist do PR:
   - testes passando
   - contrato respeitado
-  - validações/limites aplicados (quando relevante)
+  - migrations (quando aplicável) + rollback válido
   - docs atualizadas
 
 ---
